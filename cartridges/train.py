@@ -465,7 +465,7 @@ def train(config: TrainConfig):
                 and optimizer_step > 0  # don't save on the first step
                 and optimizer_step % config.save_every_n_steps == 0
                 and is_rank_zero
-            ) or (optimizer_step == config.max_optimizer_steps):
+            ):
                 if cache_tuning:
                     save_cache(config, cache, optimizer_step=optimizer_step)
                 else:
@@ -487,6 +487,11 @@ def train(config: TrainConfig):
                 optimizer_step += 1
                 accum_loss = 0.0
                 accum_num_input_tokens, accum_num_target_tokens = 0, 0
+                if 0 < config.max_optimizer_steps <= optimizer_step:
+                    break
+
+        if 0 < config.max_optimizer_steps <= optimizer_step:
+            break  # the final cache is saved below
 
     # We do a final evaluation and generation after training.
     # This is also useful for doing evaluation of a pretrained model without training
