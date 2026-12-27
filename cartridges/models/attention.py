@@ -42,11 +42,18 @@ def create_block_mask_w_cache(
     if cache_len > 0:
         kv_seq_ids = torch.cat([cache.seq_ids(), kv_seq_ids])
 
+    q_len, kv_len = len(seq_ids), len(kv_seq_ids)
+
     def mask_func(_, _h, q_idx, kv_idx):
-        return (kv_seq_ids[kv_idx] == -1) | ((seq_ids[q_idx] == kv_seq_ids[kv_idx]) & (q_idx + cache_len >= kv_idx))
+        # FlexAttention may evaluate the whole last block, including padding.
+        # Masking alone cannot prevent out-of-bounds gathers in a tensor expression.
+        q_id = seq_ids[q_idx.clamp(max=q_len - 1)]
+        kv_id = kv_seq_ids[kv_idx.clamp(max=kv_len - 1)]
+        valid = (q_idx < q_len) & (kv_idx < kv_len)
+        return valid & ((kv_id == -1) | ((q_id == kv_id) & (q_idx + cache_len >= kv_idx)))
     
     block_mask = create_block_mask(
-        mask_func, B=1, H=1, Q_LEN=len(seq_ids), KV_LEN=len(seq_ids) + cache_len, 
+        mask_func, B=1, H=1, Q_LEN=q_len, KV_LEN=kv_len,
         device=device,
         # _compile=True
     )
