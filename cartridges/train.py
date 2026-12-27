@@ -4,6 +4,7 @@ import contextlib
 from dataclasses import dataclass, field
 import math
 from math import cos, pi
+from operator import itemgetter
 import os
 from pathlib import Path
 import re
@@ -116,6 +117,19 @@ class TrainConfig(RunConfig):
 
     def run(self):
         return train(self)
+
+
+def _prebatched_loader(dataset, sampler):
+    # Each item is already a complete batch. The collator must be picklable
+    # when the worker starts via spawn.
+    return DataLoader(
+        dataset,
+        sampler=sampler,
+        batch_size=1,
+        collate_fn=itemgetter(0),
+        num_workers=1,
+    )
+
 
 def train(config: TrainConfig):
     seed_everything(config.seed)
@@ -235,16 +249,7 @@ def train(config: TrainConfig):
             generator=torch.Generator().manual_seed(config.seed),
         )
 
-    dataloader = DataLoader(
-        dataset, 
-        sampler=train_sampler,
-        # our dataset already handles batching, so we force the batch size to 1
-        # and extract it in the collate. We still use the dataloader to leverage
-        # a single worker to avoid blocking the main process
-        batch_size=1, 
-        collate_fn=lambda x: x[0], 
-        num_workers=1, 
-    )
+    dataloader = _prebatched_loader(dataset, train_sampler)
 
     optimizer = optim.Adam(
         wrapped_model.parameters() if use_peft else cache.parameters(), 
@@ -534,17 +539,7 @@ def evaluate_perplexity(
     )
 
     sampler = DistributedSampler(eval_dataset)if is_ddp else None
-    dataloader = DataLoader(
-        eval_dataset,
-        sampler=sampler,
-
-        # our dataset already handles batching, so we force the batch size to 1
-        # and extract it in the collate. We still use the dataloader to leverage
-        # a single worker to avoid blocking the main process
-        batch_size=1, 
-        collate_fn=lambda x: x[0], 
-        num_workers=1, 
-    )
+    dataloader = _prebatched_loader(eval_dataset, sampler)
 
     dataloader_pbar = tqdm(
         dataloader,
